@@ -35,10 +35,16 @@ class TrayTimerTests(unittest.TestCase):
         self.assertEqual(candidates[0], ("/usr/bin/cosmic-term", ("-e",)))
         self.assertEqual(len(candidates), 4)
 
-    def test_cosmic_launcher_uses_shell_fallback_for_110(self):
+    def test_cosmic_launcher_uses_exec_flag(self):
         source = (Path(__file__).parents[1] / "src/lib/tray.py").read_text(encoding="utf-8")
-        self.assertIn('"SHELL=/usr/bin/linxira-update"', source)
-        self.assertIn('terminal, "--no-daemon"', source)
+        self.assertIn('argv = [terminal, *flags, "linxira-update"]', source)
+        self.assertNotIn("SHELL=/usr/bin/linxira-update", source)
+
+    def test_tray_survives_missing_state_files(self):
+        source = (Path(__file__).parents[1] / "src/lib/tray.py").read_text(encoding="utf-8")
+        self.assertNotIn("sys.exit(1)", source)
+        self.assertIn("linxira-update-blue", source)
+        self.assertIn("state_dir_changed", source)
 
     def test_kde_prefers_konsole(self):
         candidates = tray_utils.terminal_candidates("KDE")

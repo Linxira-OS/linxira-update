@@ -35,9 +35,8 @@ if 'XDG_STATE_HOME' in os.environ:
 elif 'HOME' in os.environ:
     ICON_STATEFILE = os.path.join(
         os.environ['HOME'], '.local', 'state', APP_ID, 'tray_icon')
-if not os.path.isfile(ICON_STATEFILE):
-    log.error("State icon file does not exist: %s", ICON_STATEFILE)
-    sys.exit(1)
+if ICON_STATEFILE and not os.path.isfile(ICON_STATEFILE):
+    log.warning("State icon file does not exist yet: %s", ICON_STATEFILE)
 
 # Find Updates statefiles
 UPDATES_STATEFILE = None
@@ -113,11 +112,7 @@ def launch_update():
     for terminal, flags in terminal_candidates(desktop_names):
         if not os.access(terminal, os.X_OK):
             continue
-        if terminal == "/usr/bin/cosmic-term":
-            # cosmic-term 1.10 has no -e; SHELL works on 1.10 and 1.11.
-            argv = ["/usr/bin/env", "SHELL=/usr/bin/linxira-update", terminal, "--no-daemon"]
-        else:
-            argv = [terminal, *flags, "linxira-update"]
+        argv = [terminal, *flags, "linxira-update"]
         try:
             subprocess.Popen(argv, start_new_session=True)
             return
@@ -138,6 +133,22 @@ class ArchUpdateQt6:
         self.update_icon()
         self.update_dropdown_menus()
 
+    def state_dir_changed(self, path):
+        """Re-attach watchers when a state file is created after startup."""
+        if path != self.state_dir:
+            return
+        for statefile in (
+            self.iconfile,
+            self.updatesfile,
+            self.updatesfilepkg,
+            self.updatesfileaur,
+            self.updatesfileflatpak,
+            self.statusfile,
+        ):
+            if statefile and os.path.isfile(statefile) and statefile not in self.watcher.files():
+                self.watcher.addPath(statefile)
+        self.file_changed()
+
     # Update the icon based on the 'tray_icon' statefile content
     def update_icon(self):
         """Update icon"""
@@ -148,8 +159,9 @@ class ArchUpdateQt6:
             with open(self.iconfile, encoding="utf-8") as f:
                 contents = f.readline().strip()
         except FileNotFoundError:
-            log.error("Statefile Missing")
-            sys.exit(1)
+            log.warning("Statefile Missing; using the fallback icon")
+            self.tray.setIcon(QIcon.fromTheme("linxira-update-blue"))
+            return
 
         if contents.startswith("linxira-update") or contents == "dialog-warning":
             icon = QIcon.fromTheme(contents)
@@ -487,8 +499,14 @@ class ArchUpdateQt6:
         watched_files = [self.iconfile, self.updatesfile, self.updatesfilepkg, self.updatesfileaur, self.updatesfileflatpak]
         if self.statusfile and os.path.isfile(self.statusfile):
             watched_files.append(self.statusfile)
-        self.watcher = QFileSystemWatcher(watched_files)
+        self.state_dir = os.path.dirname(self.iconfile) if self.iconfile else None
+        watch_paths = list(watched_files)
+        if self.state_dir:
+            os.makedirs(self.state_dir, exist_ok=True)
+            watch_paths.append(self.state_dir)
+        self.watcher = QFileSystemWatcher(watch_paths)
         self.watcher.fileChanged.connect(self.file_changed)
+        self.watcher.directoryChanged.connect(self.state_dir_changed)
 
         # Initial file check to set the right icon and dynamic menu text
         self.file_changed()
